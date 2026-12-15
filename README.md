@@ -11,6 +11,17 @@ interview-rescribe run interview.m4a
 Rescribe saves the JSON transcript, formatted `.txt`, and `.report.md` beside the audio file.
 On macOS Apple Silicon, transcription runs locally with MLX and shows chunk progress.
 
+For a screen recording, pass a video file instead:
+
+```bash
+interview-rescribe run interview.mov
+```
+
+Rescribe extracts the audio, transcribes it, then samples frames when the screen changes.
+It describes each frame with a local vision model (VLM), adds OCR text from tesseract, and
+merges the descriptions into the transcript as `[SCREEN]` lines. The report then sees what
+was said next to what was shown.
+
 ## Install
 
 ### Install from npm
@@ -29,7 +40,7 @@ From the cloned repository, build and pack the current source, then install that
 npm install
 npm run build
 npm pack
-npm install -g ./interview-rescribe-0.1.0.tgz
+npm install -g ./interview-rescribe-0.2.0.tgz
 ```
 
 `npm pack` creates or refreshes the tarball in the repository directory. Run it again after
@@ -63,7 +74,53 @@ Choose a provider with `init`, or configure/update it later:
 interview-rescribe setup openrouter   # prompts for API key and model
 interview-rescribe setup lmstudio     # saves the LM Studio model identifier
 interview-rescribe setup huggingface  # prompts for diarization token
+interview-rescribe setup vlm          # saves the video VLM endpoint and model
 ```
+
+## Video interviews
+
+Pass a video file to `run`. Rescribe needs a local vision model (VLM) that speaks the
+OpenAI chat API and accepts images. Any such server works; `omlx` on port 8000 is the
+default.
+
+Set the endpoint and model once:
+
+```bash
+interview-rescribe setup vlm
+# URL:   http://localhost:8000/v1
+# Model: Qwen3-VL-8B-Instruct-FP8
+```
+
+Then run a video:
+
+```bash
+interview-rescribe run interview.mov
+```
+
+What happens:
+
+1. `ffmpeg` extracts a mono 16 kHz wav for transcription.
+2. Frames are kept only when the screen changes (scene detection), plus the first frame.
+3. `tesseract` reads any visible text from each frame, when installed.
+4. The VLM describes each frame: the tool shown, metrics, alerts, the task, and signs of
+   manual or fragmented work.
+5. Each description becomes a `[SCREEN]` line, placed at its timestamp in the transcript.
+
+Outputs beside the video:
+
+- `interview.txt` — transcript with `[SCREEN]` lines.
+- `interview.screen.json` — per frame: time, frame file, OCR text, description.
+- `interview.frames/` — the raw frames, kept so you can check any moment yourself.
+- `interview.report.md` — the report.
+
+`[SCREEN]` lines are observations, not speech. The report prompt forbids quoting them as
+the interviewee's words.
+
+Before transcribing, Rescribe checks that the VLM endpoint answers. If it is down, the run
+stops in seconds with a hint. If a single frame fails later, it is skipped with a warning.
+
+Confidential note: frames go only to the endpoint you configure. If you point `vision.url`
+at a cloud host, screen content leaves your machine.
 
 Each provider keeps its own model setting and API key. Setting up LM Studio does not replace your
 OpenRouter model or key.
@@ -82,16 +139,17 @@ permissions. Environment variables override saved values:
 | --- | --- |
 | `RESCRIBE_OPENROUTER_API_KEY` | OpenRouter key |
 | `RESCRIBE_LMSTUDIO_URL` | LM Studio API URL (default `http://localhost:1234/v1`) |
+| `RESCRIBE_VLM_URL` | Video VLM API URL (default `http://localhost:8000/v1`) |
 | `HF_TOKEN` or `PYANNOTE_AUTH_TOKEN` | Hugging Face diarization token |
 
 ## Commands and options
 
 | Command | Purpose |
 | --- | --- |
-| `interview-rescribe run <audio>` | Transcribe, format, and generate a report |
-| `interview-rescribe doctor` | Show tools, cached speech model, and report provider configuration |
+| `interview-rescribe run <media>` | Transcribe, format, and generate a report (audio or video) |
+| `interview-rescribe doctor` | Show tools, cached speech model, VLM, and report provider configuration |
 | `interview-rescribe init` | Guided initial configuration |
-| `interview-rescribe setup <openrouter\|lmstudio\|huggingface>` | Add or update provider settings |
+| `interview-rescribe setup <openrouter\|lmstudio\|huggingface\|vlm>` | Add or update provider settings |
 | `interview-rescribe format <file.json>` | Format an existing transcript |
 | `interview-rescribe report <file.txt>` | Generate a report from an existing transcript |
 
@@ -113,6 +171,20 @@ Common `run` options:
 Transcription is supported only on macOS with Apple Silicon and runs locally through
 `mlx-qwen3-asr`. Linux, Intel Macs, and Windows are not supported. Reports can use OpenRouter or
 LM Studio; use LM Studio if you want report generation to stay local too.
+
+Video runs also need `ffmpeg` (frame and audio extraction) and, for OCR text, `tesseract`.
+`doctor` reports both. Without `tesseract`, frames are still described, just without OCR text.
+
+## Updating the report prompt
+
+The report prompt is copied to `~/.config/rescribe/prompts/mom-test.md` on first setup and is
+never overwritten. After upgrading, that copy does not get new sections, such as the
+**Startup angle** and the `[SCREEN]` rule. To refresh it:
+
+```bash
+mv ~/.config/rescribe/prompts/mom-test.md ~/.config/rescribe/prompts/mom-test.old.md
+interview-rescribe init   # copies the current prompt; keeps your old file for reference
+```
 
 ## Development
 

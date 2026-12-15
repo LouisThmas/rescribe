@@ -1,7 +1,10 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { formatTranscript } from '../core/formatter.js';
+import { basename } from 'node:path';
+import { formatTranscript, formatTimestamp } from '../core/formatter.js';
 import { resolveOutputPath } from '../core/paths.js';
 import type { SpeakerNames } from '../core/transcript.js';
+import type { ScreenEvent } from '../core/screen.js';
+import type { ScreenSource } from '../video/types.js';
 import type { AsrProvider } from '../asr/types.js';
 import type { LlmProvider } from '../llm/index.js';
 import { buildReportUserMessage } from '../core/report.js';
@@ -28,6 +31,8 @@ export interface RunPipelineOptions {
     | undefined;
   /** When omitted, the pipeline stops after formatting. */
   report?: { provider: LlmProvider; prompt: string } | undefined;
+  /** When present, frames are described and merged into the transcript. */
+  screen?: ScreenSource | undefined;
   onStep?: ((step: string) => void) | undefined;
 }
 
@@ -129,6 +134,31 @@ export function resolveDiarization(input: {
 }
 
 /**
+ * Describes each extracted frame and writes the events as JSON. A frame that
+ * fails to describe is skipped with a warning rather than failing the run.
+ */
+export async function collectScreenEvents(source: ScreenSource): Promise<ScreenEvent[]> {
+  const frames = await source.frames();
+  const events: ScreenEvent[] = [];
+
+  for (let i = 0; i < frames.length; i += 1) {
+    const frame = frames[i]!;
+    try {
+      const ocr = await source.ocr(frame);
+      const description = await source.describe(frame, ocr);
+      events.push({ time: frame.time, frame: basename(frame.path), ocr, description });
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      source.onWarn?.(`Skipped frame at ${formatTimestamp(frame.time)}: ${reason}`);
+    }
+    source.onProgress?.(i + 1, frames.length);
+  }
+
+  writeFileSync(source.outputPath, `${JSON.stringify(events, null, 2)}\n`, 'utf8');
+  return events;
+}
+
+/**
  * The full chain: audio → JSON → TXT → (optional) Markdown report.
  * Each stage is reported through `onStep` so the UI can render progress.
  */
@@ -142,13 +172,19 @@ export async function runPipeline(options: RunPipelineOptions): Promise<RunPipel
     ...options.asrOptions,
   });
 
+  let screenEvents: ScreenEvent[] = [];
+  if (options.screen) {
+    options.onStep?.('Screen');
+    screenEvents = await collectScreenEvents(options.screen);
+  }
+
   options.onStep?.('Format');
   const speakers = collectSpeakers(transcript.segments);
   if (options.resolveNames) options.onStep?.('Name speakers');
   const names = options.resolveNames
     ? await options.resolveNames(speakers, transcript.segments)
     : (options.names ?? {});
-  const text = formatTranscript(transcript, names);
+  const text = formatTranscript(transcript, names, screenEvents);
   const txtPath = resolveOutputPath(options.audio, '.txt', options.outputDir);
   writeFileSync(txtPath, text, 'utf8');
 

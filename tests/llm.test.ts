@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { createLlmProvider } from '../src/llm/index.js';
-import { buildChatRequest, extractChatContent } from '../src/llm/openai-compat.js';
+import {
+  buildChatRequest,
+  buildVisionChatRequest,
+  extractChatContent,
+} from '../src/llm/openai-compat.js';
 
 describe('createLlmProvider', () => {
   it('explains local connection failures and how to fix them', async () => {
@@ -105,6 +109,37 @@ describe('buildChatRequest', () => {
 
   it('does not request streaming', () => {
     expect(buildChatRequest({ model: 'm', system: 's', user: 'u' }).stream).toBe(false);
+  });
+});
+
+describe('buildVisionChatRequest', () => {
+  it('sends the image as an image_url content part', () => {
+    const body = buildVisionChatRequest({
+      model: 'v',
+      system: 'sys',
+      user: 'describe',
+      imageDataUrl: 'data:image/png;base64,AAA',
+    });
+    const user = body.messages.find((m) => m.role === 'user')!;
+    expect(Array.isArray(user.content)).toBe(true);
+    expect(user.content).toContainEqual({ type: 'text', text: 'describe' });
+    expect(user.content).toContainEqual({
+      type: 'image_url',
+      image_url: { url: 'data:image/png;base64,AAA' },
+    });
+  });
+
+  it('omits the system message when the prompt is empty', () => {
+    const body = buildVisionChatRequest({ model: 'v', system: '', user: 'u', imageDataUrl: 'd' });
+    expect(body.messages).toHaveLength(1);
+  });
+});
+
+describe('buildChatRequest content shape', () => {
+  it('keeps plain content as a string', () => {
+    const body = buildChatRequest({ model: 'm', system: 's', user: 'u' });
+    expect(body.messages[0]?.content).toBe('s');
+    expect(typeof body.messages[1]?.content).toBe('string');
   });
 });
 

@@ -1,9 +1,14 @@
 #!/usr/bin/env node
 import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { Command } from 'commander';
 import { loadConfig, mergeConfig, readConfigFile, writeConfigFile, resolveProvider, reportBaseUrl, reportModel, type Config, type ConfigPatch } from './core/config.js';
-import { defaultRunDir } from './core/paths.js';
+import { defaultRunDir, stem } from './core/paths.js';
 import { createLlmProvider } from './llm/index.js';
+import { createVlmProvider, checkVlm } from './vlm/index.js';
+import { isVideoFile, extractAudio } from './video/ffmpeg.js';
+import { createScreenSource } from './video/source.js';
+import type { ScreenSource } from './video/types.js';
 import { resolveAsrProvider, mlxSupported } from './asr/index.js';
 import { formatFile, parseNameFlags } from './commands/format.js';
 import { generateReport } from './commands/report.js';
@@ -16,9 +21,9 @@ import { planRepairs, repairSize } from './bootstrap/plan.js';
 import { executeRepairs } from './bootstrap/install.js';
 import { ensureModel } from './bootstrap/models.js';
 import * as ui from './ui/prompts.js';
-import { banner, stepHeader, stepLine, dim, green, red, yellow } from './ui/theme.js';
+import { banner, stepHeader, stepLine, dim, green, red } from './ui/theme.js';
 
-const VERSION = '0.1.0';
+const VERSION = '0.2.0';
 
 interface GlobalFlags {
   yes?: boolean;
@@ -30,11 +35,12 @@ async function bootstrap(
   config: Config,
   flags: GlobalFlags,
   diarize: boolean,
+  video = false,
 ): Promise<boolean> {
   const probe = await detect(config.asr.model, {
     env: { ...process.env, ...(config.asr.hfToken ? { HF_TOKEN: config.asr.hfToken } : {}) },
   });
-  const repairs = planRepairs(probe, { diarize });
+  const repairs = planRepairs(probe, { diarize, video });
 
   if (repairs.length === 0) return true;
 
@@ -298,6 +304,24 @@ program
       defaultValue: '2',
     });
 
+    const configureVision = await ui.confirm({
+      message: 'Set up video support (a local VLM endpoint for screen descriptions)?',
+      initialValue: false,
+    });
+    let vision: { url: string; model: string } | undefined;
+    if (configureVision) {
+      const url = await ui.text({
+        message: 'VLM endpoint URL',
+        defaultValue: 'http://localhost:8000/v1',
+      });
+      const vlmModel = await ui.text({
+        message: 'VLM model identifier',
+        defaultValue: 'Qwen3-VL-8B-Instruct-FP8',
+        placeholder: 'Use the model identifier your server lists',
+      });
+      vision = { url, model: vlmModel };
+    }
+
     const config = mergeConfig({
       file: readConfigFile(),
       flags: {
@@ -308,6 +332,7 @@ program
             ? { apiKey, openrouterModel: model }
             : { lmstudioModel: model }),
         },
+        ...(vision ? { vision } : {}),
         defaults: { speakers: Number.parseInt(speakers, 10) || 2 },
       },
     });
@@ -321,7 +346,7 @@ program
 
 program
   .command('setup')
-  .argument('<provider>', 'openrouter, huggingface, or lmstudio')
+  .argument('<provider>', 'openrouter, huggingface, lmstudio, or vlm')
   .description('add or update a provider credential or local model setting')
   .action(async (provider: string) => {
     if (provider === 'openrouter') {
@@ -372,7 +397,24 @@ program
       return;
     }
 
-    ui.fail(`Unknown provider "${provider}". Choose openrouter, huggingface, or lmstudio.`);
+    if (provider === 'vlm') {
+      const current = loadConfig();
+      const url = await ui.text({
+        message: 'VLM endpoint URL',
+        defaultValue: current.vision.url,
+        placeholder: 'e.g. http://localhost:8000/v1',
+      });
+      const model = await ui.text({
+        message: 'VLM model identifier',
+        defaultValue: current.vision.model,
+        placeholder: 'Use the model identifier your server lists',
+      });
+      saveConfigPatch({ vision: { url, model } });
+      ui.success('VLM settings saved. Used to describe screen frames in video runs.');
+      return;
+    }
+
+    ui.fail(`Unknown provider "${provider}". Choose openrouter, huggingface, lmstudio, or vlm.`);
     process.exitCode = 1;
   });
 
@@ -382,11 +424,17 @@ program
   .action(async () => {
     const config = loadConfig();
     console.log(banner());
+    const reachable = await checkVlm({
+      baseUrl: config.vision.url,
+      apiKey: config.vision.apiKey,
+      model: config.vision.model,
+    });
     const report = await diagnose(
       config.asr.model,
       config.asr.diarize,
       config.asr.hfToken,
       config.report,
+      { url: config.vision.url, model: config.vision.model, reachable },
     );
     console.log(renderDoctor(report));
 
@@ -402,7 +450,7 @@ program
     }
 
     const flags = program.opts<GlobalFlags>();
-    const ok = await bootstrap(config, flags, config.asr.diarize);
+    const ok = await bootstrap(config, flags, config.asr.diarize, true);
     ui.outro(ok ? green('Environment ready.') : red('Some issues remain.'));
   });
 
@@ -461,7 +509,7 @@ program
 program
   .command('run')
   .description('transcribe an interview and generate a report')
-  .argument('<audio>', 'audio file (m4a, mp3, wav, ...)')
+  .argument('<media>', 'audio or video file (m4a, mp3, wav, mov, mp4, ...)')
   .option('--language <lang>', 'interview language')
   .option('--speakers <n>', 'number of speakers')
   .option('--model <id>', 'transcription model')
@@ -471,11 +519,11 @@ program
   .option('--names <pair...>', 'speaker overrides, e.g. SPEAKER_00=Louis')
   .option('--no-report', 'stop after formatting the transcript')
   .option('--no-diarize', 'skip speaker diarization')
-  .action(async (audio: string, opts: Record<string, unknown>) => {
+  .action(async (media: string, opts: Record<string, unknown>) => {
     const flags = program.opts<GlobalFlags>();
 
-    if (!existsSync(audio)) {
-      ui.fail(`No such file: ${audio}`);
+    if (!existsSync(media)) {
+      ui.fail(`No such file: ${media}`);
       process.exitCode = 1;
       return;
     }
@@ -505,8 +553,9 @@ program
       return;
     }
 
+    const isVideo = isVideoFile(media);
     config = await configureHfToken(config, requestedDiarize);
-    const ready = await bootstrap(config, flags, requestedDiarize);
+    const ready = await bootstrap(config, flags, requestedDiarize, isVideo);
     if (!ready) {
       ui.outro(red('Setup could not be completed.'));
       process.exitCode = 1;
@@ -523,7 +572,7 @@ program
     if (decision.reason) ui.warn(decision.reason);
     const diarize = decision.diarize;
 
-    const outputDir = defaultRunDir(audio);
+    const outputDir = defaultRunDir(media);
     const asr = resolveAsrProvider();
 
     const wantReport = opts['report'] !== false;
@@ -541,10 +590,53 @@ program
     const nameFlags = parseNameFlags(opts['names'] as string[] | undefined);
     const canPrompt = ui.isInteractive() && flags.yes !== true && Object.keys(nameFlags).length === 0;
 
-    const total = 2 + (canPrompt ? 1 : 0) + (wantReport ? 1 : 0);
+    const total = 2 + (isVideo ? 2 : 0) + (canPrompt ? 1 : 0) + (wantReport ? 1 : 0);
     let step = 0;
+
+    let audioPath = media;
+    let screen: ScreenSource | undefined;
+    if (isVideo) {
+      const reachable = await checkVlm({
+        baseUrl: config.vision.url,
+        apiKey: config.vision.apiKey,
+        model: config.vision.model,
+      });
+      if (!reachable) {
+        ui.fail(
+          `The VLM endpoint ${config.vision.url} is not reachable. Start your server and run \`interview-rescribe setup vlm\`.`,
+        );
+        process.exitCode = 1;
+        ui.outro(red('Video run aborted.'));
+        return;
+      }
+
+      step += 1;
+      console.log(stepHeader(step, total, 'Extract audio'));
+      audioPath = join(outputDir, `${stem(media)}.wav`);
+      await extractAudio({ video: media, out: audioPath });
+
+      if (!probe.tesseract.present) {
+        ui.warn('tesseract not found; screen frames will be described without OCR text.');
+      }
+      screen = createScreenSource({
+        video: media,
+        outputDir,
+        stem: stem(media),
+        vlm: createVlmProvider({
+          baseUrl: config.vision.url,
+          apiKey: config.vision.apiKey,
+          model: config.vision.model,
+          maxTokens: config.vision.maxTokens,
+          providerName: 'omlx',
+        }),
+        ocrEnabled: probe.tesseract.present,
+        onWarn: (message) => ui.warn(message),
+        onProgress: (done, count) => ui.log(dim(`Frame ${done}/${count} described.`)),
+      });
+    }
+
     const result = await runPipeline({
-      audio,
+      audio: audioPath,
       outputDir,
       asr,
       asrOptions: {
@@ -556,6 +648,7 @@ program
         hfToken: config.asr.hfToken,
       },
       names: nameFlags,
+      ...(screen ? { screen } : {}),
       ...(canPrompt
         ? {
             resolveNames: async (
@@ -584,7 +677,12 @@ program
       report,
       onStep: (label) => {
         step += 1;
-        const detail = label === 'Transcribe' ? `${asr.name} · ${model}` : undefined;
+        const detail =
+          label === 'Transcribe'
+            ? `${asr.name} · ${model}`
+            : label === 'Screen'
+              ? `${config.vision.model} · OCR ${probe.tesseract.present ? 'on' : 'off'}`
+              : undefined;
         console.log(stepHeader(step, total, label, detail));
       },
     });

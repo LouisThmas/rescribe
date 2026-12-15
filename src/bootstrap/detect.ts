@@ -84,10 +84,11 @@ export async function detect(
   const nodeVersion = deps.nodeVersion ?? process.versions.node;
   const cacheDir = deps.hfCacheDir ?? hfCacheDir(env);
 
-  const [uvPresent, ffmpegPresent, mlxPresent] = await Promise.all([
+  const [uvPresent, ffmpegPresent, mlxPresent, tesseractPresent] = await Promise.all([
     which('uv'),
     which('ffmpeg'),
     which('mlx-qwen3-asr'),
+    which('tesseract'),
   ]);
 
   const hfTokenPresent = Boolean(env['HF_TOKEN'] || env['PYANNOTE_AUTH_TOKEN']);
@@ -104,6 +105,7 @@ export async function detect(
     // let a failed run surface the real answer.
     diarizeExtras: { present: mlxPresent },
     hfToken: { present: hfTokenPresent },
+    tesseract: { present: tesseractPresent },
     model: {
       repoId: modelRepoId,
       cached: isModelCached(cacheDir, modelRepoId),

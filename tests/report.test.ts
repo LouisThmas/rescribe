@@ -1,5 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import { buildReportUserMessage, estimateTokens, shouldWarnAboutLength } from '../src/core/report.js';
+import { readBundledPrompt } from '../src/commands/prompt.js';
+
+describe('bundled report prompt', () => {
+  it('asks for a startup angle with a reusable theme tag', () => {
+    const prompt = readBundledPrompt();
+    expect(prompt).toContain('Startup angle');
+    expect(prompt).toContain('Theme');
+  });
+
+  it('marks screen lines as observations, not quotes', () => {
+    const prompt = readBundledPrompt();
+    expect(prompt).toContain('[SCREEN]');
+  });
+});
 
 describe('buildReportUserMessage', () => {
   it('includes the transcript verbatim', () => {

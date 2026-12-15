@@ -1,4 +1,5 @@
 import type { SpeakerNames, Transcript } from './transcript.js';
+import type { ScreenEvent } from './screen.js';
 
 interface Turn {
   speaker: string;
@@ -74,13 +75,40 @@ function smoothTurns(turns: Turn[]): Turn[] {
 
 /**
  * Renders a transcript as `[HH:MM:SS] SPEAKER: text`, turns separated by a
- * blank line. Output is byte-identical to the original format-transcript script.
+ * blank line. Screen events are interleaved by time and rendered as
+ * `[HH:MM:SS] [SCREEN] description`, before any turn that starts at or after
+ * the event. Without events the output is byte-identical to before.
  */
-export function formatTranscript(transcript: Transcript, names: SpeakerNames = {}): string {
-  return smoothTurns(groupTurns(transcript))
-    .map((turn) => {
-      const name = names[turn.speaker] ?? turn.speaker;
-      return `[${formatTimestamp(turn.start)}] ${name}: ${turn.words.join(' ')}`;
-    })
-    .join('\n\n');
+export function formatTranscript(
+  transcript: Transcript,
+  names: SpeakerNames = {},
+  screenEvents: ScreenEvent[] = [],
+): string {
+  const turns = smoothTurns(groupTurns(transcript)).map((turn) => ({
+    time: turn.start,
+    line: `[${formatTimestamp(turn.start)}] ${names[turn.speaker] ?? turn.speaker}: ${turn.words.join(' ')}`,
+  }));
+
+  const events = [...screenEvents]
+    .sort((a, b) => a.time - b.time)
+    .map((event) => ({
+      time: event.time,
+      line: `[${formatTimestamp(event.time)}] [SCREEN] ${event.description}`,
+    }));
+
+  const merged: { line: string }[] = [];
+  let index = 0;
+  for (const event of events) {
+    while (index < turns.length && turns[index]!.time < event.time) {
+      merged.push(turns[index]!);
+      index += 1;
+    }
+    merged.push(event);
+  }
+  while (index < turns.length) {
+    merged.push(turns[index]!);
+    index += 1;
+  }
+
+  return merged.map((entry) => entry.line).join('\n\n');
 }

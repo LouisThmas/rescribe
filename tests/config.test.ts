@@ -91,6 +91,31 @@ describe('mergeConfig', () => {
   });
 });
 
+describe('vision config', () => {
+  it('has sensible VLM defaults', () => {
+    expect(DEFAULT_CONFIG.vision).toEqual({
+      url: 'http://localhost:8000/v1',
+      model: 'Qwen3-VL-8B-Instruct-FP8',
+      apiKey: '',
+      maxTokens: 4096,
+    });
+  });
+
+  it('lets file values override vision defaults', () => {
+    const cfg = mergeConfig({ file: { vision: { model: 'my-vlm' } } });
+    expect(cfg.vision.model).toBe('my-vlm');
+    expect(cfg.vision.url).toBe(DEFAULT_CONFIG.vision.url);
+  });
+
+  it('lets RESCRIBE_VLM_URL override the file', () => {
+    const cfg = mergeConfig({
+      file: { vision: { url: 'http://file:1/v1' } },
+      env: { RESCRIBE_VLM_URL: 'http://env:2/v1' },
+    });
+    expect(cfg.vision.url).toBe('http://env:2/v1');
+  });
+});
+
 describe('resolveProvider', () => {
   it('prefers OpenRouter whenever a key is configured', () => {
     const cfg = mergeConfig({ file: { report: { provider: 'lmstudio', apiKey: 'k' } } });

@@ -1,6 +1,10 @@
+export type ChatContentPart =
+  | { type: 'text'; text: string }
+  | { type: 'image_url'; image_url: { url: string } };
+
 export interface ChatMessage {
   role: 'system' | 'user';
-  content: string;
+  content: string | ChatContentPart[];
 }
 
 export interface ChatRequest {
@@ -8,6 +12,7 @@ export interface ChatRequest {
   messages: ChatMessage[];
   temperature: number;
   stream: boolean;
+  max_tokens?: number | undefined;
 }
 
 export interface ChatRequestInput {
@@ -36,6 +41,39 @@ export function buildChatRequest(input: ChatRequestInput): ChatRequest {
   };
 }
 
+export interface VisionChatRequestInput extends ChatRequestInput {
+  /** Base64 data URL of the frame to describe. */
+  imageDataUrl: string;
+  /**
+   * Output token cap. Thinking models spend most of the budget on reasoning
+   * before writing the answer, so this must be generous.
+   */
+  maxTokens?: number | undefined;
+}
+
+/** Chat body carrying one image, in the OpenAI vision content-parts dialect. */
+export function buildVisionChatRequest(input: VisionChatRequestInput): ChatRequest {
+  const messages: ChatMessage[] = [];
+  if (input.system.trim() !== '') {
+    messages.push({ role: 'system', content: input.system });
+  }
+  messages.push({
+    role: 'user',
+    content: [
+      { type: 'text', text: input.user },
+      { type: 'image_url', image_url: { url: input.imageDataUrl } },
+    ],
+  });
+
+  return {
+    model: input.model,
+    messages,
+    temperature: input.temperature ?? 0.2,
+    stream: false,
+    ...(input.maxTokens !== undefined ? { max_tokens: input.maxTokens } : {}),
+  };
+}
+
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
 
@@ -59,6 +97,12 @@ export function extractChatContent(raw: unknown): string {
   }
   const content = first['message']['content'];
   if (typeof content !== 'string') {
+    const reasoning = first['message']['reasoning_content'];
+    if (typeof reasoning === 'string' && reasoning.trim() !== '') {
+      throw new Error(
+        'The model returned only reasoning and no answer. Raise vision.maxTokens, or use a non-thinking VLM.',
+      );
+    }
     throw new Error('Invalid chat response: message has no content');
   }
   return content;

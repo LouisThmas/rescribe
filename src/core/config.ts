@@ -28,9 +28,19 @@ export interface DefaultsConfig {
   prompt: string;
 }
 
+export interface VisionConfig {
+  /** OpenAI-compatible base URL of the local VLM, e.g. http://localhost:8000/v1. */
+  url: string;
+  model: string;
+  apiKey: string;
+  /** Output token cap per frame. Thinking VLMs need a generous budget. */
+  maxTokens: number;
+}
+
 export interface Config {
   asr: AsrConfig;
   report: ReportConfig;
+  vision: VisionConfig;
   defaults: DefaultsConfig;
 }
 
@@ -50,6 +60,12 @@ export const DEFAULT_CONFIG: Config = {
     lmstudioUrl: 'http://localhost:1234/v1',
     apiKey: '',
   },
+  vision: {
+    url: 'http://localhost:8000/v1',
+    model: 'Qwen3-VL-8B-Instruct-FP8',
+    apiKey: '',
+    maxTokens: 4096,
+  },
   defaults: {
     speakers: 2,
     prompt: 'mom-test',
@@ -59,6 +75,7 @@ export const DEFAULT_CONFIG: Config = {
 export interface ConfigEnv {
   RESCRIBE_OPENROUTER_API_KEY?: string | undefined;
   RESCRIBE_LMSTUDIO_URL?: string | undefined;
+  RESCRIBE_VLM_URL?: string | undefined;
   HF_TOKEN?: string | undefined;
   PYANNOTE_AUTH_TOKEN?: string | undefined;
 }
@@ -114,6 +131,9 @@ export function mergeConfig({ file, env, flags }: MergeInput = {}): Config {
     }
     if (env.RESCRIBE_LMSTUDIO_URL !== undefined) {
       envPatch.report = { ...envPatch.report, lmstudioUrl: env.RESCRIBE_LMSTUDIO_URL };
+    }
+    if (env.RESCRIBE_VLM_URL !== undefined) {
+      envPatch.vision = { ...envPatch.vision, url: env.RESCRIBE_VLM_URL };
     }
     if (env.HF_TOKEN !== undefined) {
       envPatch.asr = { ...envPatch.asr, hfToken: env.HF_TOKEN };

@@ -10,6 +10,7 @@ const healthy: Probe = {
   mlxAsr: { present: true },
   diarizeExtras: { present: true },
   hfToken: { present: true },
+  tesseract: { present: true },
   model: { repoId: 'Qwen/Qwen3-ASR-1.7B', cached: true, bytes: 4_400_000_000 },
 };
 
@@ -134,5 +135,23 @@ describe('planRepairs', () => {
       expect(r.title.length).toBeGreaterThan(0);
       expect(r.detail.length).toBeGreaterThan(0);
     }
+  });
+
+  it('plans a tesseract install only when doing video', () => {
+    const repairs = planRepairs(
+      { ...healthy, tesseract: { present: false } },
+      { diarize: false, video: true },
+    );
+    const repair = repairs.find((r) => r.id === 'install-tesseract');
+    expect(repair?.command.join(' ')).toContain('brew install tesseract');
+    expect(repair?.required).toBeFalsy();
+  });
+
+  it('does not plan tesseract when not doing video', () => {
+    const repairs = planRepairs(
+      { ...healthy, tesseract: { present: false } },
+      { diarize: false, video: false },
+    );
+    expect(repairs.map((r) => r.id)).not.toContain('install-tesseract');
   });
 });

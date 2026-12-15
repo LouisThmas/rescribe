@@ -15,6 +15,7 @@ export function buildDoctorRows(
   probe: Probe,
   diarize: boolean,
   reportConfig?: ReportConfig,
+  vision?: DoctorVision,
 ): DoctorRow[] {
   const mlxOk = probe.platform === 'darwin' && probe.arch === 'arm64';
   const rows: DoctorRow[] = [
@@ -86,6 +87,23 @@ export function buildDoctorRows(
     });
   }
 
+  if (vision) {
+    rows.push({
+      label: 'VLM',
+      status: vision.reachable ? 'ok' : 'warn',
+      detail: `${vision.reachable ? 'reachable' : 'unreachable'} · ${vision.model} · ${vision.url}`,
+      muted: true,
+    });
+    rows.push({
+      label: 'tesseract',
+      status: probe.tesseract.present ? 'ok' : 'warn',
+      detail: probe.tesseract.present
+        ? 'installed (screen OCR)'
+        : 'not found — frames described without OCR',
+      muted: true,
+    });
+  }
+
   return rows;
 }
 
@@ -95,18 +113,25 @@ export interface DoctorReport {
   healthy: boolean;
 }
 
+export interface DoctorVision {
+  url: string;
+  model: string;
+  reachable: boolean;
+}
+
 /** Full diagnostic: probe, rows, and the repairs that would fix any gaps. */
 export async function diagnose(
   modelRepoId: string,
   diarize: boolean,
   hfToken?: string,
   reportConfig?: ReportConfig,
+  vision?: DoctorVision,
 ): Promise<DoctorReport> {
   const probe = await detect(
     modelRepoId,
     hfToken ? { env: { ...process.env, HF_TOKEN: hfToken } } : {},
   );
-  const rows = buildDoctorRows(probe, diarize, reportConfig);
+  const rows = buildDoctorRows(probe, diarize, reportConfig, vision);
   const repairs = planRepairs(probe, { diarize });
   return {
     rows,

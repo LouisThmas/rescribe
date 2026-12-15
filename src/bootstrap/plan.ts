@@ -9,6 +9,7 @@ export interface Probe {
   mlxAsr: { present: boolean };
   diarizeExtras: { present: boolean };
   hfToken: { present: boolean };
+  tesseract: { present: boolean };
   model: { repoId: string; cached: boolean; bytes: number };
 }
 
@@ -31,6 +32,8 @@ export interface Repair {
 
 export interface PlanOptions {
   diarize: boolean;
+  /** True when the input is a video and screen OCR is wanted. */
+  video?: boolean | undefined;
 }
 
 export const MIN_NODE_MAJOR = 20;
@@ -136,6 +139,17 @@ export function planRepairs(probe: Probe, options: PlanOptions = { diarize: true
       detail: `Speech model weights, downloaded once to the Hugging Face cache.`,
       command: [],
       sizeBytes: probe.model.bytes,
+    });
+  }
+
+  // OCR is optional context for video; a missing tesseract never blocks a run.
+  if (options.video && !probe.tesseract.present) {
+    repairs.push({
+      id: 'install-tesseract',
+      kind: 'install',
+      title: 'tesseract',
+      detail: 'Optional OCR that adds visible text from screen frames to the VLM context.',
+      command: ['brew', 'install', 'tesseract'],
     });
   }
 

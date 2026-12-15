@@ -77,3 +77,39 @@ describe('formatTranscript', () => {
     expect(formatTranscript(parseTranscript({ segments: [] }))).toBe('');
   });
 });
+
+describe('formatTranscript with screen events', () => {
+  const transcript = parseTranscript({
+    segments: [
+      { text: 'hello', start: 0, end: 1, speaker: 'A' },
+      { text: 'world', start: 5, end: 6, speaker: 'B' },
+    ],
+  });
+
+  it('interleaves screen events by time', () => {
+    const out = formatTranscript(transcript, {}, [
+      { time: 2, frame: 'f1.png', ocr: '', description: 'Dashboard with 3 alerts' },
+    ]);
+    expect(out).toBe(
+      '[00:00:00] A: hello\n\n[00:00:02] [SCREEN] Dashboard with 3 alerts\n\n[00:00:05] B: world',
+    );
+  });
+
+  it('puts an equal-time screen event before the turn', () => {
+    const out = formatTranscript(transcript, {}, [
+      { time: 0, frame: 'f.png', ocr: '', description: 'Opening frame' },
+    ]);
+    expect(out.startsWith('[00:00:00] [SCREEN] Opening frame\n\n[00:00:00] A: hello')).toBe(true);
+  });
+
+  it('appends events after the last turn', () => {
+    const out = formatTranscript(transcript, {}, [
+      { time: 9, frame: 'f.png', ocr: '', description: 'End frame' },
+    ]);
+    expect(out.endsWith('[00:00:09] [SCREEN] End frame')).toBe(true);
+  });
+
+  it('output unchanged without events', () => {
+    expect(formatTranscript(transcript, {})).toBe('[00:00:00] A: hello\n\n[00:00:05] B: world');
+  });
+});

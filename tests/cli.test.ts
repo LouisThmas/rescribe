@@ -439,11 +439,122 @@ describe('initDefaults', () => {
     expect(initDefaults()).toEqual({
       asr: { model: 'Qwen/Qwen3-ASR-1.7B', language: 'auto' },
       report: { provider: 'lmstudio', lmstudioModel: 'local-model' },
+      vision: { url: 'http://localhost:8000/v1', model: 'Qwen3-VL-8B-Instruct-FP8' },
       defaults: { speakers: 2 },
     });
   });
 
   it('never defaults to a provider that needs a key', () => {
     expect(initDefaults().report?.provider).toBe('lmstudio');
+  });
+});
+
+describe('buildDoctorRows video support', () => {
+  const probe: Probe = {
+    platform: 'darwin',
+    arch: 'arm64',
+    nodeMajor: 22,
+    uv: { present: true },
+    ffmpeg: { present: true },
+    mlxAsr: { present: true },
+    diarizeExtras: { present: true },
+    hfToken: { present: true },
+    tesseract: { present: true },
+    model: { repoId: 'm', cached: true, bytes: 1 },
+  };
+
+  it('shows the VLM and tesseract as ok when reachable', () => {
+    const rows = buildDoctorRows(probe, true, undefined, {
+      url: 'http://localhost:8000/v1',
+      model: 'Qwen3-VL-8B-Instruct-FP8',
+      reachable: true,
+    });
+    expect(rows.find((r) => r.label === 'VLM')?.status).toBe('ok');
+    expect(rows.find((r) => r.label === 'tesseract')?.status).toBe('ok');
+  });
+
+  it('warns when the VLM is unreachable', () => {
+    const rows = buildDoctorRows(probe, true, undefined, {
+      url: 'http://localhost:8000/v1',
+      model: 'm',
+      reachable: false,
+    });
+    expect(rows.find((r) => r.label === 'VLM')?.status).toBe('warn');
+  });
+});
+
+describe('runPipeline with screen events', () => {
+  let dir: string;
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'rescribe-screen-'));
+  });
+
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const audio = () => join(dir, 'interview.m4a');
+
+  const base = () => ({
+    audio: audio(),
+    outputDir: dir,
+    asr: fakeAsr(),
+    asrOptions: { model: 'm', language: 'en', diarize: false, timestamps: true },
+  });
+
+  it('merges screen events into the transcript and writes the screen json', async () => {
+    writeFileSync(audio(), 'audio', 'utf8');
+    const steps: string[] = [];
+    const result = await runPipeline({
+      ...base(),
+      screen: {
+        outputPath: join(dir, 'interview.screen.json'),
+        frames: async () => [{ time: 1, path: '/tmp/f/0001.png' }],
+        ocr: async () => 'ALERT 4471',
+        describe: async () => 'Dashboard with 3 alerts',
+      },
+      onStep: (s) => steps.push(s),
+    });
+
+    const txt = readFileSync(result.txtPath, 'utf8');
+    expect(txt).toContain('[00:00:01] [SCREEN] Dashboard with 3 alerts');
+    expect(txt).toContain('[00:00:00] SPEAKER_00: hello');
+    expect(steps).toEqual(['Transcribe', 'Screen', 'Format']);
+    const screenJson = JSON.parse(readFileSync(join(dir, 'interview.screen.json'), 'utf8'));
+    expect(screenJson[0].ocr).toBe('ALERT 4471');
+  });
+
+  it('skips a frame that fails to describe and warns', async () => {
+    writeFileSync(audio(), 'audio', 'utf8');
+    const warnings: string[] = [];
+    const result = await runPipeline({
+      ...base(),
+      screen: {
+        outputPath: join(dir, 'interview.screen.json'),
+        frames: async () => [
+          { time: 1, path: '/tmp/f/0001.png' },
+          { time: 2, path: '/tmp/f/0002.png' },
+        ],
+        ocr: async () => '',
+        describe: async (frame) => {
+          if (frame.time === 1) throw new Error('vlm boom');
+          return 'Second frame';
+        },
+        onWarn: (m) => warnings.push(m),
+      },
+    });
+
+    const txt = readFileSync(result.txtPath, 'utf8');
+    expect(txt).not.toContain('vlm boom');
+    expect(txt).toContain('[00:00:02] [SCREEN] Second frame');
+    expect(warnings.some((w) => w.includes('Skipped frame'))).toBe(true);
+  });
+
+  it('does not run a screen step for an audio run', async () => {
+    writeFileSync(audio(), 'audio', 'utf8');
+    const steps: string[] = [];
+    await runPipeline({ ...base(), onStep: (s) => steps.push(s) });
+    expect(steps).not.toContain('Screen');
   });
 });
