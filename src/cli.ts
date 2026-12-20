@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { Command } from 'commander';
 import { loadConfig, mergeConfig, readConfigFile, writeConfigFile, resolveProvider, reportBaseUrl, reportModel, type Config, type ConfigPatch } from './core/config.js';
 import { defaultRunDir, stem } from './core/paths.js';
+import { inspectGitRepo, syncGitChanges } from './core/git.js';
 import { createLlmProvider } from './llm/index.js';
 import { createVlmProvider, checkVlm } from './vlm/index.js';
 import { isVideoFile, extractAudio } from './video/ffmpeg.js';
@@ -217,6 +218,41 @@ async function configureHfToken(config: Config, enabled: boolean): Promise<Confi
   }
   saveConfigPatch({ asr: { hfToken } });
   return loadConfig();
+}
+
+/**
+ * Offers to commit, fetch, rebase, and push the changes in an interview folder.
+ * Shows the target branch and the files that would be pushed, and asks before
+ * touching the remote. Only the target folder is staged, so sibling folders stay
+ * untouched.
+ */
+async function offerGitSync(outputDir: string): Promise<void> {
+  const info = await inspectGitRepo(outputDir);
+  if (info === null) return;
+
+  if (info.files.length === 0) {
+    ui.log(dim('No changes to push.'));
+    return;
+  }
+
+  const branchLabel = `${info.remote}/${info.branch}`;
+  const fileList = info.files.map((f) => dim(f)).join('\n');
+  ui.note(`Branch: ${branchLabel}\n\n${fileList}`, 'Git');
+
+  const confirmed = await ui.confirm({
+    message: 'Detected folder tracked by Git. Push your changes?',
+    initialValue: true,
+  });
+  if (!confirmed) return;
+
+  const spinner = ui.spinner();
+  spinner.start('Pushing changes…');
+  try {
+    await syncGitChanges(info);
+    spinner.stop('Pushed changes.');
+  } catch (error) {
+    spinner.error(error instanceof Error ? error.message : String(error));
+  }
 }
 
 const program = new Command();
@@ -691,6 +727,9 @@ program
     if (result.reportPath) ui.success(`Report:     ${result.reportPath}`);
     if (result.speakers.length > 0) {
       ui.log(dim(`Speakers: ${result.speakers.join(', ')}`));
+    }
+    if (ui.isInteractive() && flags.yes !== true) {
+      await offerGitSync(outputDir);
     }
     ui.outro(green('Done.'));
   });
