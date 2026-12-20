@@ -34,18 +34,16 @@ Requires Node.js 20 or newer.
 
 ### Install the current source checkout
 
-From the cloned repository, build and pack the current source, then install that tarball:
+From the cloned repository, build the current source and install it globally:
 
 ```bash
 npm install
 npm run build
-npm pack
-npm install -g ./interview-rescribe-0.2.0.tgz
+npm install -g .
 ```
 
-`npm pack` creates or refreshes the tarball in the repository directory. Run it again after
-changes before reinstalling. To run from the checkout without a global install, use
-`npm run dev -- run /path/to/interview.m4a`.
+Run `npm run build` and `npm install -g .` again after source changes. To run from the
+checkout without a global install, use `npm run dev -- run /path/to/interview.m4a`.
 
 ## First run
 
@@ -193,6 +191,24 @@ npm install
 npm test
 npm run typecheck
 npm run build
+```
+
+### Releasing a new version
+
+Bump the version in `package.json` and `package-lock.json` with one command:
+
+```bash
+npm version patch --no-git-tag-version   # use minor or major for larger releases
+```
+
+`--no-git-tag-version` updates both files without creating a git commit or tag.
+`interview-rescribe --version` reads `package.json`, so no other file needs editing.
+
+Then build and install the new version locally:
+
+```bash
+npm run build
+npm install -g .
 ```
 
 MIT License.

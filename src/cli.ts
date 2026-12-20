@@ -5,6 +5,7 @@ import { Command } from 'commander';
 import { loadConfig, mergeConfig, readConfigFile, writeConfigFile, resolveProvider, reportBaseUrl, reportModel, type Config, type ConfigPatch } from './core/config.js';
 import { defaultRunDir, stem } from './core/paths.js';
 import { inspectGitRepo, syncGitChanges } from './core/git.js';
+import { VERSION } from './core/version.js';
 import { createLlmProvider } from './llm/index.js';
 import { createVlmProvider, checkVlm } from './vlm/index.js';
 import { isVideoFile, extractAudio } from './video/ffmpeg.js';
@@ -23,8 +24,6 @@ import { executeRepairs } from './bootstrap/install.js';
 import { ensureModel } from './bootstrap/models.js';
 import * as ui from './ui/prompts.js';
 import { banner, stepHeader, stepLine, dim, green, red } from './ui/theme.js';
-
-const VERSION = '0.2.0';
 
 interface GlobalFlags {
   yes?: boolean;
