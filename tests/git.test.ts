@@ -236,7 +236,7 @@ describe('syncGitChanges', () => {
     expect(content).toBe('local\n');
   });
 
-  it('throws a descriptive error when the remote is unreachable', async () => {
+  it('does not commit when the remote is unreachable', async () => {
     write(join(env.cloneA, 'Interviews', 'Javad', 'notes.md'), 'local\n');
     await git(env.cloneA, 'remote', 'set-url', 'origin', '/nonexistent/repo.git');
 
@@ -244,5 +244,10 @@ describe('syncGitChanges', () => {
     expect(info).not.toBeNull();
 
     await expect(syncGitChanges(info!)).rejects.toThrow(/fetch|repository|remote/i);
+
+    const head = await git(env.cloneA, 'log', '-1', '--format=%s');
+    expect(head.trim()).toBe('init');
+    const status = await git(env.cloneA, 'status', '--porcelain=v1', '-uall');
+    expect(status).toContain('?? Interviews/Javad/notes.md');
   });
 });

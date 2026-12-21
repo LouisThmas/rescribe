@@ -107,9 +107,9 @@ async function changedFiles(repoRoot: string, targetDir: string): Promise<string
  */
 export async function syncGitChanges(info: GitRepoInfo): Promise<void> {
   const message = `Add interview: ${basename(info.targetDir)}`;
+  await git(info.repoRoot, ['fetch', info.remote]);
   await git(info.repoRoot, ['add', '-A', '--', info.targetDir]);
   await git(info.repoRoot, ['commit', '-m', message, '--', info.targetDir]);
-  await git(info.repoRoot, ['fetch', info.remote]);
   if (await remoteBranchExists(info.repoRoot, info.remote, info.branch)) {
     try {
       await git(info.repoRoot, ['pull', '--rebase', '--autostash', info.remote, info.branch]);
